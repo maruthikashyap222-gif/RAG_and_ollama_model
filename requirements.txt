@@ -5,3 +5,5 @@ streamlit
 pinecone
 python-dotenv
 ollama
+pypdf
+python-docx

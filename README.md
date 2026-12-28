@@ -1,254 +1,131 @@
-# FAQ Search with Pinecone and Ollama
+# Document RAG chatbot
 
-This guide walks through setting up this project on Windows, loading FAQ data into Pinecone, and asking questions in the Streamlit app. Pinecone retrieves relevant FAQs, and a local Ollama model uses those FAQs to generate a grounded answer.
+A beginner-friendly document question-answering app built with Streamlit, Pinecone, and Ollama. Upload PDF, TXT, or DOCX files, index their text in Pinecone, and chat with an Ollama model using retrieved passages as grounded context.
 
-## What you are building
+## What RAG means
 
-The app will:
+RAG stands for **Retrieval-Augmented Generation**:
 
-1. Search FAQ documents in the Pinecone index.
-2. Send the question and matching FAQs to a local Ollama model.
-3. Display the generated answer and the matching source FAQs.
+1. **Extract** readable text from an uploaded file.
+2. **Chunk** long text into smaller, overlapping passages.
+3. **Index** each passage in Pinecone. The configured Pinecone index embeds its `chunk_text` field.
+4. **Retrieve** the passages most related to a question.
+5. **Generate** an answer with Ollama using those passages.
+6. **Show sources** so you can check which document chunks informed the answer.
 
-The Streamlit app uses Pinecone for retrieval; Ollama does not replace the embedding or search setup.
+Pinecone performs retrieval and embedding for its configured text field. Ollama generates the answer; it is not used to embed documents.
 
-## Set up Ollama
+## Project requirements
 
-Install Ollama from [ollama.com](https://ollama.com/) and download a model. The default model is `llama3.2`:
+- Python 3.10 or newer
+- A Pinecone API key and an existing compatible Pinecone document index
+- Ollama installed and running locally (or a reachable Ollama server)
+- An Ollama chat model, such as `llama3.2`
+
+The app defaults to the existing index name `faq-embeddings`. It uses namespace `documents` for uploaded files and leaves existing FAQ records in namespace `faq`.
+
+The index must support the Pinecone **documents API** and have a searchable, integrated-embedding string field named `chunk_text`. The existing FAQ search uses `EmbedQuery(field="chunk_text", ...)`, and the repository's recorded Pinecone error confirms this index uses the documents API rather than vector upsert. Do not recreate the index to fix a configuration mismatch; check its schema and configure an appropriate index before uploading.
+
+## 1. Open the project and activate its environment
+
+In PowerShell:
+
+```powershell
+cd D:\project\Embeddings_mini_project
+.\.venv\Scripts\Activate.ps1
+python --version
+```
+
+Use the project's `.venv` interpreter in VS Code when prompted to select Python.
+
+## 2. Install Python dependencies
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+`pypdf` extracts text from PDFs and `python-docx` extracts paragraphs and tables from DOCX files. Scanned/image-only PDFs need OCR and are not supported by this starter app.
+
+## 3. Install and start Ollama
+
+Install Ollama from [ollama.com](https://ollama.com/), then download the default model:
 
 ```powershell
 ollama pull llama3.2
 ```
 
-Ollama must be running locally when you use the app. By default, the app connects to `http://localhost:11434`. To use another model or Ollama server, set these optional values in `.env`:
+Ollama must be running when you ask a question. On Windows it generally runs as a background service after installation. If it is not running, start it using Ollama's Windows instructions. To check the local API, open `http://localhost:11434` in a browser.
+
+## 4. Configure Pinecone and Ollama
+
+Create or edit a local `.env` file in the project root:
 
 ```text
-OLLAMA_MODEL=llama3.2
+PINECONE_API_KEY=your-pinecone-api-key
+PINECONE_INDEX_NAME=faq-embeddings
+PINECONE_DOCUMENT_NAMESPACE=documents
 OLLAMA_HOST=http://localhost:11434
+OLLAMA_MODEL=llama3.2
 ```
 
-Start the app from the project folder:
+Replace the API key placeholder with your real Pinecone key. Keep it private. The project `.gitignore` excludes `.env`; do not commit credentials or paste them into source code.
+
+The index name and document namespace can be changed through environment variables. The FAQ search mode continues to use the `faq` namespace.
+
+## 5. Start the Streamlit app
+
+From the activated environment and project directory:
 
 ```powershell
 streamlit run app.py
 ```
 
-You still need a configured Pinecone index and `PINECONE_API_KEY` for FAQ retrieval. The Ollama model generates an answer only when matching FAQ documents are found.
+Streamlit opens the app in a browser. Use **Document chatbot** mode to upload documents, or **FAQ search** mode to search the existing FAQ collection.
 
-## Terminology
+## 6. Upload documents and ask a question
 
-- **Embedding / vector:** A list of numbers representing text in a way that captures some of its meaning. Text with similar meanings often has vectors that are close together.
-- **Embedding model:** The model that creates vectors from text. This guide uses `all-MiniLM-L6-v2` from `sentence-transformers`.
-- **Index:** Pinecone's searchable collection of records. It is not a SQL table.
-- **Dimension:** The number of values in each vector. The index dimension must match the embedding model's output dimension. `all-MiniLM-L6-v2` produces 384-dimensional vectors.
-- **Record / document:** One stored FAQ: a unique ID, vector, and fields such as question, answer, and category.
-- **Metadata:** Additional fields stored with a record so you can display or filter results.
-- **Namespace:** An optional partition inside an index. This guide uses the namespace `faqs`.
-- **Upsert:** Add a record or replace the record with the same ID.
-- **Similarity score:** A value Pinecone uses to rank matches. A higher score means a closer match for this index's cosine metric; it is not a probability or a guarantee that the answer is correct.
+1. In the sidebar, choose one or more PDF, TXT, or DOCX files.
+2. Select **Index documents** and wait for each success/error message.
+3. Ask a question in the chat input.
+4. Read the answer and expand **Sources used** to inspect the retrieved passages.
 
-This guide uses **bring your own vectors**: Python creates the embeddings locally, and Pinecone stores and searches them. Use the same model for both the uploaded FAQ text and each search question.
+Uploads are limited to 20 MB per file. Re-uploading a file with the same name replaces its previous chunks in the configured document namespace. If several files with the same name are selected together, they are skipped to avoid ambiguity. Pinecone processes writes asynchronously, so a newly indexed document may take a short time to appear in search results.
 
-## 1. Open the project and select its virtual environment
+## Configuration and data handling
 
-Open a PowerShell terminal in the project folder:
+- PDF, TXT, and DOCX contents are extracted in the app process.
+- Extracted chunks and source metadata are sent to the configured Pinecone index. Pinecone handles embeddings for the index's `chunk_text` field.
+- Questions and retrieved document context are sent to the configured Ollama server for answer generation.
+- Chat history is held in Streamlit session state and is temporary; it is not saved to a database.
+- The app tells Ollama to treat document contents as reference material, answer from retrieved context, and cite source filename/chunk labels. Generated answers can still be wrong; inspect the displayed source passages.
 
-```powershell
-cd D:\project\Embeddings_mini_project
-```
+## FAQ upload utility
 
-The project already has a `.venv` folder. Activate it:
+The existing FAQ CSV is still separate from document uploads. To upload those FAQ records to the `faq` namespace:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
+python upload_to_pinecone.py
 ```
 
-Check that Python and pip are available:
+The FAQ uploader uses Pinecone's documents API and requires the configured index to have a compatible `chunk_text` document field. Pinecone creates the integrated embeddings when the text documents are upserted; the uploader does not use the local `faq_embeddings.npy` file or write vectors through the vector API.
+
+## Tests
+
+Run the local tests without Pinecone credentials or a running Ollama service:
 
 ```powershell
-python --version
-python -m pip --version
+python -m unittest discover -s tests -v
 ```
 
-In VS Code, you can also open the Command Palette (`Ctrl+Shift+P`), choose **Python: Select Interpreter**, and select the interpreter under this project's `.venv` folder.
+## Troubleshooting
 
-If PowerShell activation is unavailable, you can run commands through the environment's Python directly, for example:
-
-```powershell
-.\.venv\Scripts\python.exe --version
-```
-
-## 2. Install the project dependencies
-
-Install the dependencies listed in `requirements.txt`:
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-The existing requirements include `pandas`, `sentence-transformers`, and `numpy`. `sentence-transformers` may take a little while to install because it also installs machine-learning dependencies.
-
-## 3. Set your Pinecone API key
-
-In the same PowerShell window where you will run Python, set the key for that terminal session:
-
-```powershell
-$env:PINECONE_API_KEY = "paste-your-Pinecone-api-key-here"
-```
-
-The key is available to programs started from this terminal. If you open a new terminal, set it again.
-
-**Keep the key private.** Do not put it in `embeddings.py`, `search.py`, or `faq.csv`, and do not commit it to source control.
-
-## 4. Add sample FAQs to `faq.csv`
-
-Use the following column names and add a few rows. Keep `id` unique for every FAQ:
-
-```csv
-id,question,answer,category
-faq-001,How do I reset my password?,Open Settings and choose Security.,account
-faq-002,When will my refund arrive?,Refunds are usually processed within five business days.,billing
-faq-003,How can I contact support?,Email support@example.com for help.,support
-```
-
-Save the file in the project root, next to `embeddings.py` and `search.py`. A CSV is the source file for your data; Pinecone does not treat it as a SQL table.
-
-## 5. Create a Pinecone index
-
-Create the index once before uploading data. You can create it with the Python SDK using the code below. Put this setup near the beginning of `embeddings.py` and reuse the same index settings in `search.py`.
-
-```python
-import os
-import time
-
-from pinecone import Pinecone, SchemaBuilder
-
-INDEX_NAME = "faq-search"
-NAMESPACE = "faqs"
-
-pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
-
-schema = (
-    SchemaBuilder()
-    .add_dense_vector_field("embedding", dimension=384, metric="cosine")
-    .add_string_field("chunk_text")
-    .build()
-)
-
-if not pc.indexes.exists(name=INDEX_NAME):
-    pc.indexes.create(name=INDEX_NAME, schema=schema)
-
-while not pc.indexes.describe(name=INDEX_NAME).status.ready:
-    time.sleep(2)
-
-index = pc.index(name=INDEX_NAME)
-```
-
-The `embedding` field stores vectors. The `chunk_text` field stores the text used to create each vector. Other fields, such as `question`, `answer`, and `category`, are stored as metadata with each record.
-
-If you prefer the Pinecone console, create an index with the same vector dimension (`384`) and metric (`cosine`). Make sure your Python code targets that index.
-
-## 6. Read the CSV, create embeddings, and upload the FAQs
-
-Add the upload workflow to `embeddings.py`. The important steps are:
-
-1. Load `faq.csv` with pandas.
-2. Combine the question and answer into searchable text.
-3. Encode that text with the same model you will use for searches.
-4. Upsert each vector with a stable ID and its metadata.
-
-The core operations look like this:
-
-```python
-import pandas as pd
-from sentence_transformers import SentenceTransformer
-
-model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-faqs = pd.read_csv("faq.csv")
-
-documents = []
-for row in faqs.itertuples(index=False):
-    chunk_text = f"Question: {row.question}\nAnswer: {row.answer}"
-    vector = model.encode(chunk_text, normalize_embeddings=True).tolist()
-
-    documents.append(
-        {
-            "_id": str(row.id),
-            "chunk_text": chunk_text,
-            "embedding": vector,
-            "question": row.question,
-            "answer": row.answer,
-            "category": row.category,
-        }
-    )
-
-index.documents.upsert(namespace=NAMESPACE, documents=documents)
-print(f"Uploaded {len(documents)} FAQ records.")
-```
-
-Use the full setup from step 5 in this file so that `index` and `NAMESPACE` are defined before the upload code runs. Run the uploader from the project root:
-
-```powershell
-python embeddings.py
-```
-
-The stable `_id` means running the uploader again updates those FAQ records instead of creating duplicates. Pinecone may take a short time to make newly uploaded records searchable.
-
-## 7. Search with a question
-
-Add the search workflow to `search.py`. Connect to the same Pinecone index and load the same embedding model. Embed the user's question and search the `embedding` field:
-
-```python
-query = input("Ask a question: ").strip()
-query_vector = model.encode(query, normalize_embeddings=True).tolist()
-
-results = index.documents.search(
-    namespace=NAMESPACE,
-    top_k=3,
-    score_by=[
-        {
-            "type": "dense_vector",
-            "fields": ["embedding"],
-            "values": query_vector,
-        }
-    ],
-    include_fields=["question", "answer", "category"],
-)
-
-print(results)
-```
-
-Use the same index name, namespace, and embedding model as the uploader. `top_k=3` asks Pinecone for up to three matches. Start by printing the full response; then format the returned questions, answers, and scores for a friendlier display.
-
-Run the search program from the project root:
-
-```powershell
-python search.py
-```
-
-## 8. Check and improve your results
-
-Try questions that use different wording from the FAQ, such as “I forgot my login password” when the FAQ asks “How do I reset my password?” Check whether the best FAQ appears near the top.
-
-If results are poor:
-
-- Add more complete and clearly worded FAQ data.
-- Ensure the query and uploaded FAQs use exactly the same embedding model.
-- Check that the Pinecone index dimension matches the model output (384 for the model used here).
-- Wait briefly and search again if you just uploaded the records.
-
-## Common problems
-
-| Problem | What to check |
+| Message or symptom | What to check |
 | --- | --- |
-| `PINECONE_API_KEY` is missing | Set it in the PowerShell terminal that starts Python. |
-| Pinecone rejects the vector | Confirm the index dimension matches the embedding model output. |
-| No results appear after upload | Confirm the index and namespace match, then wait briefly and retry. |
-| CSV columns are missing | Check the header is `id,question,answer,category` and there are no blank required values. |
-| A result is not the right answer | Similarity search ranks related text; it does not verify that an answer is correct. Improve the FAQs and inspect the returned matches. |
-
-## Pinecone references
-
-- [Pinecone: Bring your own vectors](https://docs.pinecone.io/guides/search/bring-your-own-vectors)
-- [Pinecone: Semantic search](https://docs.pinecone.io/guides/search/semantic-search)
+| `PINECONE_API_KEY is missing` | Add the key to the root `.env` file and restart Streamlit. |
+| Pinecone reports a missing/invalid field or document schema | Confirm the selected index uses the documents API and its integrated searchable text field is `chunk_text`. Do not recreate an index without checking its existing data and schema. |
+| Pinecone upsert fails | Confirm the API key, index, namespace permissions, and index schema. The app keeps old chunks if a replacement upload is only partially accepted. |
+| Ollama connection error | Start Ollama and verify `OLLAMA_HOST` is reachable. |
+| Ollama says model not found | Run `ollama pull llama3.2`, or set `OLLAMA_MODEL` to a model already installed. |
+| No text found in a PDF | It may be scanned or image-only. OCR is not included. |
+| The chatbot says no passages were found | Confirm the upload succeeded, check the configured namespace, and wait briefly for Pinecone indexing. |
+| Answers are inaccurate | Inspect **Sources used**. Improve the source document or ask a more specific question; RAG does not guarantee correctness. |

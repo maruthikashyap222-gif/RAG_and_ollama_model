@@ -1,63 +1,34 @@
 import os
-import numpy as np
+from pathlib import Path
+
 import pandas as pd
+from dotenv import load_dotenv
 from pinecone import Pinecone
 
-# 1. Load FAQ data
-df = pd.read_csv("faq.csv")
+load_dotenv()
 
-# 2. Load generated embeddings
-embeddings = np.load("faq_embeddings.npy")
+BASE_PATH = Path(__file__).resolve().parent
+CSV_PATH = BASE_PATH / "faq.csv"
+INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "faq-embeddings")
 
-# 3. Check data
-print("FAQ records:", len(df))
-print("Embedding shape:", embeddings.shape)
-
-# 4. Connect to Pinecone
 api_key = os.getenv("PINECONE_API_KEY")
-
 if not api_key:
-    raise ValueError("PINECONE_API_KEY is not set")
+    raise ValueError("PINECONE_API_KEY is not set in the environment or .env file.")
+
+faq_rows = pd.read_csv(CSV_PATH)
 
 pc = Pinecone(api_key=api_key)
-
-# 5. Connect to existing index
-index = pc.Index("faq-embeddings")
-
-# 6. Prepare vectors
-vectors = []
-
-for i, row in df.iterrows():
-    vectors.append({
-        "id": str(i),
-        "values": embeddings[i].tolist(),
-        "metadata": {
-            "question": str(row["question"]),
-            "answer": str(row["answer"])
-        }
-    })
-
-# 7. Prepare FAQ documents
-
-documents = []
-
-for i, row in df.iterrows():
-
-    documents.append({
-        "_id": str(i),
+index = pc.Index(INDEX_NAME)
+documents = [
+    {
+        "_id": str(row_index),
         "chunk_text": (
-            f"Question: {row['question']} "
-            f"Answer: {row['answer']}"
+            f"Question: {row['question']} Answer: {row['answer']}"
         ),
-        "title": str(row["question"])
-    })
+        "title": str(row["question"]),
+    }
+    for row_index, row in faq_rows.iterrows()
+]
 
-# 8. Upload documents to Pinecone
-
-response = index.documents.upsert(
-    namespace="faq",
-    documents=documents
-)
-
-print("Successfully uploaded FAQ data!")
-print("Uploaded records:", response.upserted_count)
+response = index.documents.upsert(namespace="faq", documents=documents)
+print(f"Uploaded {response.upserted_count} FAQ records to namespace 'faq'.")
