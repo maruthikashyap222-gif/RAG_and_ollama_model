@@ -4,3 +4,4 @@ numpy
 streamlit
 pinecone
 python-dotenv
+ollama

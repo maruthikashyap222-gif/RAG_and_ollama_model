@@ -1,17 +1,39 @@
-# FAQ Similarity Search with Pinecone
+# FAQ Search with Pinecone and Ollama
 
-This guide walks through setting up this project on Windows, loading FAQ data into Pinecone, and searching for FAQs by meaning. Follow the sections in order.
+This guide walks through setting up this project on Windows, loading FAQ data into Pinecone, and asking questions in the Streamlit app. Pinecone retrieves relevant FAQs, and a local Ollama model uses those FAQs to generate a grounded answer.
 
 ## What you are building
 
-The project will:
+The app will:
 
-1. Read FAQ rows from `faq.csv`.
-2. Use a sentence-transformers model to turn the FAQ text into vectors (embeddings).
-3. Store the vectors and FAQ details in a Pinecone index.
-4. Turn a search question into a vector and ask Pinecone for the most similar FAQs.
+1. Search FAQ documents in the Pinecone index.
+2. Send the question and matching FAQs to a local Ollama model.
+3. Display the generated answer and the matching source FAQs.
 
-The Python files in this project are currently empty, and `faq.csv` currently has no data. This guide includes example code for the main Pinecone operations; the upload and search workflows still need to be added to `embeddings.py` and `search.py`.
+The Streamlit app uses Pinecone for retrieval; Ollama does not replace the embedding or search setup.
+
+## Set up Ollama
+
+Install Ollama from [ollama.com](https://ollama.com/) and download a model. The default model is `llama3.2`:
+
+```powershell
+ollama pull llama3.2
+```
+
+Ollama must be running locally when you use the app. By default, the app connects to `http://localhost:11434`. To use another model or Ollama server, set these optional values in `.env`:
+
+```text
+OLLAMA_MODEL=llama3.2
+OLLAMA_HOST=http://localhost:11434
+```
+
+Start the app from the project folder:
+
+```powershell
+streamlit run app.py
+```
+
+You still need a configured Pinecone index and `PINECONE_API_KEY` for FAQ retrieval. The Ollama model generates an answer only when matching FAQ documents are found.
 
 ## Terminology
 
@@ -58,13 +80,7 @@ If PowerShell activation is unavailable, you can run commands through the enviro
 
 ## 2. Install the project dependencies
 
-Add this line to `requirements.txt`:
-
-```text
-pinecone>=10.1.0
-```
-
-Then install the dependencies:
+Install the dependencies listed in `requirements.txt`:
 
 ```powershell
 python -m pip install --upgrade pip
