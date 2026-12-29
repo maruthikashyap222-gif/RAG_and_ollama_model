@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FAQ & Document RAG Assistant</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f3f6fb;
+    margin: 0;
+    padding: 30px;
+}
+.container {
+    max-width: 750px;
+    margin: auto;
+    background: white;
+    padding: 30px;
+    border-radius: 14px;
+}
+h1 { color: #174b3c; }
+input, button { padding: 12px; margin: 10px 0; }
+input { width: 90%; }
+button {
+    background: #174b3c;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+#answer {
+    background: #eef5f1;
+    padding: 15px;
+    margin-top: 20px;
+    white-space: pre-wrap;
+}
+</style>
+</head>
+<body>
+<div class="container">
+    <h1>FAQ & Document RAG Assistant</h1>
+    <p>Upload documents and ask questions using AI.</p>
+
+    <h3>Upload Document</h3>
+    <input type="file" id="document" accept=".pdf,.txt,.docx">
+    <button onclick="uploadDocument()">Upload</button>
+
+    <h3>Ask a Question</h3>
+    <input type="text" id="question" placeholder="Enter your question">
+    <button onclick="askQuestion()">Ask AI</button>
+
+    <div id="answer">Your answer will appear here.</div>
+</div>
+
+<script>
+const API_URL = "http://127.0.0.1:8000";
+
+async function uploadDocument() {
+    const file = document.getElementById("document").files[0];
+    const answer = document.getElementById("answer");
+
+    if (!file) {
+        answer.textContent = "Please select a document.";
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    answer.textContent = "Uploading document...";
+
+    try {
+        const response = await fetch(${API_URL}/api/upload, {
+            method: "POST",
+            body: formData
+        });
+        const data = await response.json();
+
+        if (!response.ok) throw new Error(data.detail || "Upload failed");
+
+        answer.textContent = ${data.message}\nFile: ${data.filename}\nChunks: ${data.chunks};
+    } catch (error) {
+        answer.textContent = "Error: " + error.message;
+    }
+}
+
+async function askQuestion() {
+    const question = document.getElementById("question").value.trim();
+    const answer = document.getElementById("answer");
+
+    if (!question) {
+        answer.textContent = "Please enter a question.";
+        return;
+    }
+
+    answer.textContent = "Generating answer...";
+
+    try {
+        const response = await fetch(${API_URL}/api/ask, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({question})
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) throw new Error(data.detail || "Request failed");
+
+        answer.textContent = data.answer;
+
+        if (data.sources?.length) {
+            answer.textContent += "\n\nSources:\n" +
+                data.sources.map(s =>
+                    ${s.source_name} - Chunk ${s.chunk_index}
+                ).join("\n");
+        }
+    } catch (error) {
+        answer.textContent = "Error: " + error.message;
+    }
+}
+</script>
+</body>
+</html>

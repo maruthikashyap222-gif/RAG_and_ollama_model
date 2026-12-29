@@ -6,4 +6,7 @@ pinecone
 python-dotenv
 ollama
 pypdf
-python-docx
+python-dotenv
+fastapi
+uvicorn
+python-multipart
