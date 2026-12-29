@@ -70,7 +70,8 @@ async function uploadDocument() {
     answer.textContent = "Uploading document...";
 
     try {
-        const response = await fetch(${API_URL}/api/upload, {
+        const response = await fetch(`${API_URL}/api/upload`,
+         {
             method: "POST",
             body: formData
         });
@@ -78,7 +79,7 @@ async function uploadDocument() {
 
         if (!response.ok) throw new Error(data.detail || "Upload failed");
 
-        answer.textContent = ${data.message}\nFile: ${data.filename}\nChunks: ${data.chunks};
+        answer.textContent = `${data.message}\nFile: ${data.filename}\nChunks: ${data.chunks}`;
     } catch (error) {
         answer.textContent = "Error: " + error.message;
     }
@@ -96,7 +97,7 @@ async function askQuestion() {
     answer.textContent = "Generating answer...";
 
     try {
-        const response = await fetch(${API_URL}/api/ask, {
+        const response = await fetch(`${API_URL}/api/ask`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({question})
@@ -111,7 +112,7 @@ async function askQuestion() {
         if (data.sources?.length) {
             answer.textContent += "\n\nSources:\n" +
                 data.sources.map(s =>
-                    ${s.source_name} - Chunk ${s.chunk_index}
+                    `${s.source_name} - Chunk ${s.chunk_index}`
                 ).join("\n");
         }
     } catch (error) {
