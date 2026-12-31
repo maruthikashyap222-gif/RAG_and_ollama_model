@@ -7,7 +7,7 @@ import ollama
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pinecone import PineconeError
 
 import rag
@@ -15,37 +15,36 @@ import rag
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("rag_api")
+logger = logging.getLogger("document-rag")
 
-app = FastAPI(title="FAQ Document RAG API")
+app = FastAPI(
+    title="Document RAG Chatbot API",
+    description="Upload documents and ask questions using Pinecone and Ollama.",
+    version="1.0.0",
+)
 
-
-# -------------------------------
-# CORS CONFIGURATION
-# -------------------------------
-
-def configured_origins():
-    origins = [
-        origin.strip().rstrip("/")
-        for origin in os.getenv("CORS_ORIGINS", "").split(",")
-        if origin.strip()
-    ]
-    return origins
-
+# CORS configuration
+origins = [
+    item.strip()
+    for item in os.getenv("CORS_ORIGINS", "").split(",")
+    if item.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=configured_origins(),
-    allow_credentials=False,
+    allow_origins=origins or ["*"],
+    allow_credentials=bool(origins),
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
 
-# -------------------------------
-# PINECONE CONNECTION
-# -------------------------------
+# Request model
+class QuestionRequest(BaseModel):
+    question: str = Field(..., min_length=1)
 
+
+# Pinecone connection
 @lru_cache(maxsize=4)
 def connect_index(api_key: str, index_name: str):
     return rag.connect_pinecone(api_key, index_name)
@@ -53,6 +52,9 @@ def connect_index(api_key: str, index_name: str):
 
 def get_index():
     api_key = os.getenv("PINECONE_API_KEY")
+    index_name = os.getenv(
+        "PINECONE_INDEX_NAME", "faq-embeddings"
+    )
 
     if not api_key:
         raise HTTPException(
@@ -60,38 +62,28 @@ def get_index():
             detail="PINECONE_API_KEY is missing."
         )
 
-    index_name = os.getenv(
-        "PINECONE_INDEX_NAME",
-        "faq-embeddings"
-    )
-
     try:
         return connect_index(api_key, index_name)
     except PineconeError:
         logger.exception("Pinecone connection failed")
         raise HTTPException(
             status_code=502,
-            detail="Could not connect to Pinecone. Check Render logs."
+            detail="Pinecone connection failed. Check Render logs."
         )
 
 
-def get_document_namespace():
+def get_namespace():
     return os.getenv(
-        "PINECONE_DOCUMENT_NAMESPACE",
-        "documents"
+        "PINECONE_DOCUMENT_NAMESPACE", "documents"
     )
 
 
-# -------------------------------
-# OLLAMA CONNECTION
-# -------------------------------
-
+# Ollama connection
 @lru_cache(maxsize=4)
-def create_ollama_client(host: str, api_key: str | None):
-    headers = {}
-
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+def create_ollama_client(host: str, api_key: str):
+    headers = {
+        "Authorization": f"Bearer {api_key}"
+    } if api_key else {}
 
     return ollama.Client(
         host=host,
@@ -101,125 +93,90 @@ def create_ollama_client(host: str, api_key: str | None):
 
 def get_ollama_client():
     host = os.getenv(
-        "OLLAMA_HOST",
-        "http://localhost:11434"
+        "OLLAMA_HOST", "https://ollama.com"
     ).rstrip("/")
 
-    api_key = os.getenv("OLLAMA_API_KEY")
+    api_key = os.getenv("OLLAMA_API_KEY", "")
 
-    hostname = urlparse(host).hostname
-
-    if hostname in {"localhost", "127.0.0.1", "::1"}:
-        api_key = None
-
-    if hostname == "ollama.com" and not api_key:
+    if urlparse(host).hostname == "ollama.com" and not api_key:
         raise HTTPException(
             status_code=503,
-            detail="OLLAMA_API_KEY is required."
+            detail="OLLAMA_API_KEY is missing."
         )
 
     return create_ollama_client(host, api_key)
 
 
 def get_ollama_model():
-    return os.getenv(
-        "OLLAMA_MODEL",
-        "gemma4:31b"
-    )
+    model = os.getenv("OLLAMA_MODEL", "").strip()
 
-
-# -------------------------------
-# REQUEST MODEL
-# -------------------------------
-
-class QuestionRequest(BaseModel):
-    question: str
-
-
-# -------------------------------
-# COMMON AI ANSWER FUNCTION
-# -------------------------------
-
-def generate_answer(question, chunks):
-
-    if not chunks:
-        return {
-            "answer": "No relevant document passages found.",
-            "sources": []
-        }
-
-    messages = rag.build_rag_messages(
-        question,
-        chunks
-    )
-
-    response = get_ollama_client().chat(
-        model=get_ollama_model(),
-        messages=messages
-    )
-
-    answer = (response.message.content or "").strip()
-
-    if not answer:
+    if not model:
         raise HTTPException(
-            status_code=502,
-            detail="Ollama returned an empty answer."
+            status_code=503,
+            detail="Set OLLAMA_MODEL in Render Environment."
         )
 
-    return {
-        "answer": answer,
-        "sources": [
-            {
-                "source_name": chunk.source_name,
-                "chunk_index": chunk.chunk_index,
-                "text": chunk.text
-            }
-            for chunk in chunks
-        ]
-    }
+    return model
 
 
-# -------------------------------
-# ERROR HANDLING
-# -------------------------------
+# Generate AI response
+def generate_answer(question, chunks):
+    try:
+        client = get_ollama_client()
+        model = get_ollama_model()
 
-def handle_ollama_error(exc):
-
-    logger.exception("Ollama request failed")
-
-    if isinstance(exc, ollama.ResponseError):
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "Ollama rejected the request. Check "
-                "OLLAMA_MODEL and your Ollama API key."
+        response = client.chat(
+            model=model,
+            messages=rag.build_rag_messages(
+                question, chunks
             )
         )
 
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Could not connect to Ollama. Check "
-            "OLLAMA_HOST and Render environment variables."
+        answer = (
+            response.message.content or ""
+        ).strip()
+
+        if not answer:
+            raise HTTPException(
+                status_code=502,
+                detail="Ollama returned an empty answer."
+            )
+
+        return answer
+
+    except ollama.ResponseError as exc:
+        logger.exception("Ollama rejected the request")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ollama error: {exc.error}"
         )
-    )
+
+    except ollama.RequestError:
+        logger.exception("Ollama connection failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Cannot connect to Ollama. Check host and API key."
+        )
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("Unexpected Ollama error")
+        raise HTTPException(
+            status_code=502,
+            detail="AI answer generation failed. Check Render logs."
+        )
 
 
-# -------------------------------
-# HOME
-# -------------------------------
-
+# Health check
 @app.get("/")
 def home():
     return {
-        "message": "RAG API is running",
-        "status": "online"
+        "status": "running",
+        "message": "Document RAG API is working"
     }
 
-
-# -------------------------------
-# HEALTH CHECK
-# -------------------------------
 
 @app.get("/health")
 def health():
@@ -230,15 +187,12 @@ def health():
         ),
         "ollama_configured": bool(
             os.getenv("OLLAMA_API_KEY")
-        ),
-        "ollama_model": get_ollama_model()
+            and os.getenv("OLLAMA_MODEL")
+        )
     }
 
 
-# -------------------------------
-# DOCUMENT UPLOAD
-# -------------------------------
-
+# Upload document
 @app.post("/api/upload")
 async def upload_document(file: UploadFile = File(...)):
 
@@ -247,7 +201,7 @@ async def upload_document(file: UploadFile = File(...)):
     if not filename.strip():
         raise HTTPException(
             status_code=400,
-            detail="Choose a document."
+            detail="Please select a document."
         )
 
     try:
@@ -265,25 +219,17 @@ async def upload_document(file: UploadFile = File(...)):
 
         count = rag.index_document(
             index,
-            get_document_namespace(),
+            get_namespace(),
             filename,
             content
         )
 
-        logger.info(
-            "Document indexed: %s, chunks: %s",
-            filename,
-            count
-        )
-
         return {
-            "message": "Document indexed successfully",
+            "success": True,
+            "message": "Document uploaded and indexed successfully.",
             "filename": filename,
             "chunks": count
         }
-
-    except HTTPException:
-        raise
 
     except rag.DocumentProcessingError as exc:
         raise HTTPException(
@@ -302,17 +248,14 @@ async def upload_document(file: UploadFile = File(...)):
         logger.exception("Pinecone upload failed")
         raise HTTPException(
             status_code=502,
-            detail="Pinecone indexing failed. Check Render logs."
+            detail="Pinecone indexing failed."
         )
 
     finally:
         await file.close()
 
 
-# -------------------------------
-# DOCUMENT RAG QUESTION
-# -------------------------------
-
+# Ask questions about uploaded documents
 @app.post("/api/ask")
 def ask_question(request: QuestionRequest):
 
@@ -321,26 +264,38 @@ def ask_question(request: QuestionRequest):
     if not question:
         raise HTTPException(
             status_code=400,
-            detail="Enter a question."
+            detail="Please enter a question."
         )
 
     try:
         index = get_index()
 
-        logger.info("Searching document namespace")
-
         chunks = rag.retrieve_document_chunks(
             index,
             question,
-            get_document_namespace()
+            get_namespace()
         )
 
-        logger.info(
-            "Retrieved %s document chunks",
-            len(chunks)
-        )
+        if not chunks:
+            return {
+                "answer": "No relevant information found in your uploaded documents.",
+                "sources": []
+            }
 
-        return generate_answer(question, chunks)
+        answer = generate_answer(question, chunks)
+
+        return {
+            "success": True,
+            "answer": answer,
+            "sources": [
+                {
+                    "source_name": chunk.source_name,
+                    "chunk_index": chunk.chunk_index,
+                    "text": chunk.text
+                }
+                for chunk in chunks
+            ]
+        }
 
     except HTTPException:
         raise
@@ -349,23 +304,18 @@ def ask_question(request: QuestionRequest):
         logger.exception("Pinecone document search failed")
         raise HTTPException(
             status_code=502,
-            detail=(
-                "Pinecone document search failed. "
-                "Check Render logs for the actual error."
-            )
+            detail="Pinecone search failed."
         )
 
-    except (ConnectionError, ollama.RequestError) as exc:
-        handle_ollama_error(exc)
+    except Exception:
+        logger.exception("Question processing failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Question processing failed. Check Render logs."
+        )
 
-    except ollama.ResponseError as exc:
-        handle_ollama_error(exc)
 
-
-# -------------------------------
-# FAQ SEARCH
-# -------------------------------
-
+# Search existing FAQ collection
 @app.post("/api/faq")
 def search_faq(request: QuestionRequest):
 
@@ -374,22 +324,13 @@ def search_faq(request: QuestionRequest):
     if not question:
         raise HTTPException(
             status_code=400,
-            detail="Enter a question."
+            detail="Please enter a question."
         )
 
     try:
-        index = get_index()
-
-        logger.info("Searching FAQ collection")
-
         chunks = rag.search_faqs(
-            index,
+            get_index(),
             question
-        )
-
-        logger.info(
-            "Retrieved %s FAQ chunks",
-            len(chunks)
         )
 
         if not chunks:
@@ -398,7 +339,20 @@ def search_faq(request: QuestionRequest):
                 "sources": []
             }
 
-        return generate_answer(question, chunks)
+        answer = generate_answer(question, chunks)
+
+        return {
+            "success": True,
+            "answer": answer,
+            "sources": [
+                {
+                    "source_name": chunk.source_name,
+                    "chunk_index": chunk.chunk_index,
+                    "text": chunk.text
+                }
+                for chunk in chunks
+            ]
+        }
 
     except HTTPException:
         raise
@@ -407,14 +361,12 @@ def search_faq(request: QuestionRequest):
         logger.exception("Pinecone FAQ search failed")
         raise HTTPException(
             status_code=502,
-            detail=(
-                "Pinecone FAQ search failed. "
-                "Check Render logs for the actual error."
-            )
+            detail="Pinecone FAQ search failed."
         )
 
-    except (ConnectionError, ollama.RequestError) as exc:
-        handle_ollama_error(exc)
-
-    except ollama.ResponseError as exc:
-        handle_ollama_error(exc)
+    except Exception:
+        logger.exception("FAQ processing failed")
+        raise HTTPException(
+            status_code=500,
+            detail="FAQ processing failed. Check Render logs."
+        )
