@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import re
 from dataclasses import dataclass
 from io import BytesIO
@@ -58,6 +60,33 @@ def extract_document_text(filename: str, content: bytes) -> str:
             raise DocumentProcessingError(
                 f"{filename} is not valid UTF-8 text."
             ) from exc
+    elif extension == ".csv":
+        try:
+            rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"), newline="")))
+        except (UnicodeDecodeError, csv.Error) as exc:
+            raise DocumentProcessingError(
+                f"Could not read {filename} as a UTF-8 CSV file: {exc}"
+            ) from exc
+
+        rows = [row for row in rows if any(cell.strip() for cell in row)]
+        if rows:
+            headers = [cell.strip() for cell in rows[0]]
+            formatted_rows = []
+            for row in rows[1:]:
+                fields = []
+                for column_index, value in enumerate(row):
+                    if value.strip():
+                        column = (
+                            headers[column_index]
+                            if column_index < len(headers) and headers[column_index]
+                            else f"column_{column_index + 1}"
+                        )
+                        fields.append(f"{column}: {value.strip()}")
+                if fields:
+                    formatted_rows.append(" | ".join(fields))
+            text = "\n".join(formatted_rows) if formatted_rows else " | ".join(headers)
+        else:
+            text = ""
     elif extension == ".pdf":
         try:
             reader = PdfReader(BytesIO(content))
@@ -82,7 +111,8 @@ def extract_document_text(filename: str, content: bytes) -> str:
             ) from exc
     else:
         raise DocumentProcessingError(
-            f"{filename} has an unsupported file type. Upload PDF, TXT, or DOCX."
+            f"{filename} has an unsupported file type. "
+            "Upload PDF, CSV, TXT, or DOCX."
         )
 
     if not text.strip():

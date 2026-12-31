@@ -67,7 +67,23 @@ class RagTests(unittest.TestCase):
         with self.assertRaisesRegex(rag.DocumentProcessingError, "empty"):
             rag.extract_document_text("empty.txt", b"")
         with self.assertRaisesRegex(rag.DocumentProcessingError, "unsupported"):
-            rag.extract_document_text("notes.csv", b"hello")
+            rag.extract_document_text("notes.md", b"hello")
+
+    def test_extracts_csv_rows_with_column_names(self):
+        content = b"question,answer\r\nHow does it work?,It retrieves context.\r\n"
+
+        text = rag.extract_document_text("faq.csv", content)
+
+        self.assertEqual(
+            text,
+            "question: How does it work? | answer: It retrieves context.",
+        )
+
+    def test_rejects_csv_with_invalid_encoding_or_no_rows(self):
+        with self.assertRaisesRegex(rag.DocumentProcessingError, "UTF-8 CSV"):
+            rag.extract_document_text("faq.csv", b"\xff")
+        with self.assertRaisesRegex(rag.DocumentProcessingError, "No extractable text"):
+            rag.extract_document_text("faq.csv", b" \r\n,\r\n")
 
     def test_rejects_text_files_with_invalid_encoding(self):
         with self.assertRaisesRegex(rag.DocumentProcessingError, "UTF-8"):

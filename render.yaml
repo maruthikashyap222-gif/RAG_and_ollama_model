@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: document-rag-api
+    runtime: python
+    buildCommand: pip install -r requirements-api.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: PINECONE_INDEX_NAME
+        value: faq-embeddings
+      - key: PINECONE_DOCUMENT_NAMESPACE
+        value: documents
+      - key: OLLAMA_HOST
+        value: https://ollama.com
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: OLLAMA_API_KEY
+        sync: false
+      - key: OLLAMA_MODEL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

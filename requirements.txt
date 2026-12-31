@@ -6,7 +6,9 @@ pinecone
 python-dotenv
 ollama
 pypdf
-python-dotenv
 fastapi
 uvicorn
 python-multipart
+python-docx
+faiss-cpu
+scikit-learn

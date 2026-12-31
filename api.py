@@ -1,4 +1,6 @@
 import os
+from functools import lru_cache
+from urllib.parse import urlparse
 
 import ollama
 from dotenv import load_dotenv
@@ -13,24 +15,64 @@ load_dotenv()
 
 app = FastAPI(title="FAQ Document RAG API")
 
+
+def _configured_origins() -> list[str]:
+    return [
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Restrict to your Netlify URL before production
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_configured_origins(),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
-api_key = os.getenv("PINECONE_API_KEY")
-index_name = os.getenv("PINECONE_INDEX_NAME", "faq-embeddings")
-namespace = os.getenv("PINECONE_DOCUMENT_NAMESPACE", "documents")
-ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-ollama_model = os.getenv("OLLAMA_MODEL", "llama3.2")
 
-if not api_key:
-    raise RuntimeError("PINECONE_API_KEY is missing.")
+@lru_cache(maxsize=4)
+def _connect_index(api_key: str, index_name: str):
+    return rag.connect_pinecone(api_key, index_name)
 
-index = rag.connect_pinecone(api_key, index_name)
-ollama_client = ollama.Client(host=ollama_host)
+
+@lru_cache(maxsize=4)
+def _create_ollama_client(host: str, api_key: str | None):
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    return ollama.Client(host=host, headers=headers)
+
+
+def get_index():
+    api_key = os.getenv("PINECONE_API_KEY")
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Pinecone is not configured on the backend.",
+        )
+    index_name = os.getenv("PINECONE_INDEX_NAME", "faq-embeddings")
+    return _connect_index(api_key, index_name)
+
+
+def get_document_namespace() -> str:
+    return os.getenv("PINECONE_DOCUMENT_NAMESPACE", "documents")
+
+
+def get_ollama_client():
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    api_key = os.getenv("OLLAMA_API_KEY")
+    if urlparse(host).hostname in {"localhost", "127.0.0.1", "::1"}:
+        api_key = None
+    if urlparse(host).hostname == "ollama.com" and not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="OLLAMA_API_KEY is required for the hosted Ollama endpoint.",
+        )
+    return _create_ollama_client(host, api_key)
+
+
+def get_ollama_model() -> str:
+    return os.getenv("OLLAMA_MODEL", "llama3.2")
 
 
 class QuestionRequest(BaseModel):
@@ -44,14 +86,23 @@ def home():
 
 @app.post("/api/upload")
 async def upload_document(file: UploadFile = File(...)):
+    filename = file.filename or ""
+    if not filename.strip():
+        raise HTTPException(status_code=400, detail="Choose a named document.")
+
     try:
-        content = await file.read()
+        content = await file.read(rag.MAX_FILE_SIZE_BYTES + 1)
+        if len(content) > rag.MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{filename} exceeds the 20 MB upload limit.",
+            )
         count = rag.index_document(
-            index, namespace, file.filename, content
+            get_index(), get_document_namespace(), filename, content
         )
         return {
             "message": "Document indexed successfully",
-            "filename": file.filename,
+            "filename": filename,
             "chunks": count,
         }
     except rag.DocumentProcessingError as exc:
@@ -60,6 +111,8 @@ async def upload_document(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(exc))
     except PineconeError:
         raise HTTPException(status_code=502, detail="Pinecone indexing failed.")
+    finally:
+        await file.close()
 
 
 @app.post("/api/ask")
@@ -70,18 +123,23 @@ def ask_question(request: QuestionRequest):
         raise HTTPException(status_code=400, detail="Enter a question.")
 
     try:
-        chunks = rag.retrieve_document_chunks(index, question, namespace)
+        chunks = rag.retrieve_document_chunks(
+            get_index(), question, get_document_namespace()
+        )
 
         if not chunks:
             return {"answer": "No relevant document passages found.", "sources": []}
 
-        response = ollama_client.chat(
-            model=ollama_model,
+        response = get_ollama_client().chat(
+            model=get_ollama_model(),
             messages=rag.build_rag_messages(question, chunks),
         )
+        answer = (response.message.content or "").strip()
+        if not answer:
+            raise HTTPException(status_code=502, detail="Ollama returned an empty answer.")
 
         return {
-            "answer": response.message.content.strip(),
+            "answer": answer,
             "sources": [
                 {
                     "source_name": chunk.source_name,
@@ -91,10 +149,21 @@ def ask_question(request: QuestionRequest):
                 for chunk in chunks
             ],
         }
-    except (ConnectionError, ollama.RequestError, ollama.ResponseError):
+    except (ConnectionError, ollama.RequestError):
         raise HTTPException(
             status_code=503,
-            detail="Could not connect to the Ollama service.",
+            detail=(
+                "Could not connect to Ollama. Check OLLAMA_HOST and verify "
+                "that the Ollama service is reachable."
+            ),
+        )
+    except ollama.ResponseError:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Ollama rejected the request. Check OLLAMA_MODEL and, for hosted "
+                "Ollama, verify OLLAMA_API_KEY."
+            ),
         )
     except PineconeError:
         raise HTTPException(status_code=502, detail="Pinecone search failed.")
@@ -108,18 +177,21 @@ def search_faq(request: QuestionRequest):
         raise HTTPException(status_code=400, detail="Enter a question.")
 
     try:
-        chunks = rag.search_faqs(index, question)
+        chunks = rag.search_faqs(get_index(), question)
 
         if not chunks:
             return {"answer": "No matching FAQ records found.", "sources": []}
 
-        response = ollama_client.chat(
-            model=ollama_model,
+        response = get_ollama_client().chat(
+            model=get_ollama_model(),
             messages=rag.build_rag_messages(question, chunks),
         )
+        answer = (response.message.content or "").strip()
+        if not answer:
+            raise HTTPException(status_code=502, detail="Ollama returned an empty answer.")
 
         return {
-            "answer": response.message.content.strip(),
+            "answer": answer,
             "sources": [
                 {
                     "source_name": chunk.source_name,
@@ -129,7 +201,21 @@ def search_faq(request: QuestionRequest):
                 for chunk in chunks
             ],
         }
-    except (ConnectionError, ollama.RequestError, ollama.ResponseError):
-        raise HTTPException(status_code=503, detail="Ollama connection failed.")
+    except (ConnectionError, ollama.RequestError):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Could not connect to Ollama. Check OLLAMA_HOST and verify "
+                "that the Ollama service is reachable."
+            ),
+        )
+    except ollama.ResponseError:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Ollama rejected the request. Check OLLAMA_MODEL and, for hosted "
+                "Ollama, verify OLLAMA_API_KEY."
+            ),
+        )
     except PineconeError:
         raise HTTPException(status_code=502, detail="Pinecone search failed.")

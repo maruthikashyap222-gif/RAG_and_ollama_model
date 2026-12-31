@@ -1,124 +1,205 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FAQ & Document RAG Assistant</title>
-<style>
-body {
-    font-family: Arial, sans-serif;
-    background: #f3f6fb;
-    margin: 0;
-    padding: 30px;
-}
-.container {
-    max-width: 750px;
-    margin: auto;
-    background: white;
-    padding: 30px;
-    border-radius: 14px;
-}
-h1 { color: #174b3c; }
-input, button { padding: 12px; margin: 10px 0; }
-input { width: 90%; }
-button {
-    background: #174b3c;
-    color: white;
-    border: none;
-    border-radius: 6px;
-    cursor: pointer;
-}
-#answer {
-    background: #eef5f1;
-    padding: 15px;
-    margin-top: 20px;
-    white-space: pre-wrap;
-}
-</style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="api-base-url" content="https://YOUR-RENDER-SERVICE.onrender.com">
+    <title>Document RAG chatbot</title>
+    <style>
+        :root {
+            color-scheme: light;
+            font-family: system-ui, sans-serif;
+            color: #172b26;
+            background: #f3f6fb;
+        }
+        body { margin: 0; padding: 2rem 1rem; }
+        main {
+            max-width: 760px;
+            margin: 0 auto;
+            padding: 2rem;
+            border-radius: 1rem;
+            background: #fff;
+            box-shadow: 0 0.5rem 2rem #172b2614;
+        }
+        h1, h2 { color: #174b3c; }
+        form { margin: 1.5rem 0; }
+        input, button { font: inherit; }
+        input[type="file"], input[type="text"] {
+            box-sizing: border-box;
+            width: 100%;
+            margin: 0.5rem 0 1rem;
+            padding: 0.8rem;
+            border: 1px solid #aebdb7;
+            border-radius: 0.4rem;
+        }
+        select {
+            font: inherit;
+            width: 100%;
+            margin: 0.5rem 0 1rem;
+            padding: 0.8rem;
+            border: 1px solid #aebdb7;
+            border-radius: 0.4rem;
+            background: #fff;
+        }
+        button {
+            padding: 0.75rem 1rem;
+            border: 0;
+            border-radius: 0.4rem;
+            color: #fff;
+            background: #174b3c;
+            cursor: pointer;
+        }
+        button:disabled { cursor: wait; opacity: 0.65; }
+        #answer, #upload-status {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        #answer { margin-top: 1.25rem; }
+        .source {
+            margin: 0.75rem 0;
+            padding: 1rem;
+            border-left: 3px solid #75a390;
+            background: #f3f8f5;
+        }
+        .source p { margin-bottom: 0; }
+        .status { min-height: 1.5em; }
+        .error { color: #9f2525; }
+        @media (max-width: 520px) {
+            main { padding: 1.25rem; }
+        }
+    </style>
 </head>
 <body>
-<div class="container">
-    <h1>FAQ & Document RAG Assistant</h1>
-    <p>Upload documents and ask questions using AI.</p>
+<main>
+    <h1>Document RAG chatbot</h1>
+    <p>Upload documents, then ask questions answered from their retrieved content.</p>
 
-    <h3>Upload Document</h3>
-    <input type="file" id="document" accept=".pdf,.txt,.docx">
-    <button onclick="uploadDocument()">Upload</button>
+    <section aria-labelledby="upload-heading">
+        <h2 id="upload-heading">Add a document</h2>
+        <form id="upload-form">
+            <label for="document">PDF, CSV, TXT, or DOCX (maximum 20 MB)</label>
+            <input id="document" name="file" type="file" accept=".pdf,.csv,.txt,.docx" required>
+            <button id="upload-button" type="submit">Upload and index</button>
+        </form>
+        <p id="upload-status" class="status" role="status" aria-live="polite"></p>
+    </section>
 
-    <h3>Ask a Question</h3>
-    <input type="text" id="question" placeholder="Enter your question">
-    <button onclick="askQuestion()">Ask AI</button>
-
-    <div id="answer">Your answer will appear here.</div>
-</div>
+    <section aria-labelledby="question-heading">
+        <h2 id="question-heading">Ask a question</h2>
+        <form id="question-form">
+            <label for="question-mode">Search collection</label>
+            <select id="question-mode">
+                <option value="/api/ask">Uploaded documents</option>
+                <option value="/api/faq">Existing FAQs</option>
+            </select>
+            <label for="question">Question</label>
+            <input id="question" name="question" type="text" maxlength="4000" required>
+            <button id="ask-button" type="submit">Ask</button>
+        </form>
+        <p id="question-status" class="status" role="status" aria-live="polite"></p>
+        <div id="answer" aria-live="polite"></div>
+        <div id="sources"></div>
+    </section>
+</main>
 
 <script>
-const API_URL = "http://127.0.0.1:8000";
+    const API_BASE_URL = document.querySelector('meta[name="api-base-url"]')
+        .content.replace(/\/+$/, "");
 
-async function uploadDocument() {
-    const file = document.getElementById("document").files[0];
-    const answer = document.getElementById("answer");
-
-    if (!file) {
-        answer.textContent = "Please select a document.";
-        return;
-    }
-
-    const formData = new FormData();
-    formData.append("file", file);
-
-    answer.textContent = "Uploading document...";
-
-    try {
-        const response = await fetch(`${API_URL}/api/upload`,
-         {
-            method: "POST",
-            body: formData
-        });
-        const data = await response.json();
-
-        if (!response.ok) throw new Error(data.detail || "Upload failed");
-
-        answer.textContent = `${data.message}\nFile: ${data.filename}\nChunks: ${data.chunks}`;
-    } catch (error) {
-        answer.textContent = "Error: " + error.message;
-    }
-}
-
-async function askQuestion() {
-    const question = document.getElementById("question").value.trim();
-    const answer = document.getElementById("answer");
-
-    if (!question) {
-        answer.textContent = "Please enter a question.";
-        return;
-    }
-
-    answer.textContent = "Generating answer...";
-
-    try {
-        const response = await fetch(`${API_URL}/api/ask`, {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({question})
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) throw new Error(data.detail || "Request failed");
-
-        answer.textContent = data.answer;
-
-        if (data.sources?.length) {
-            answer.textContent += "\n\nSources:\n" +
-                data.sources.map(s =>
-                    `${s.source_name} - Chunk ${s.chunk_index}`
-                ).join("\n");
+    async function requestApi(path, options) {
+        let response;
+        try {
+            response = await fetch(`${API_BASE_URL}${path}`, options);
+        } catch {
+            throw new Error("Could not reach the chatbot API. Check its URL and availability.");
         }
-    } catch (error) {
-        answer.textContent = "Error: " + error.message;
+
+        let data;
+        try {
+            data = await response.json();
+        } catch {
+            throw new Error(`The API returned an invalid response (HTTP ${response.status}).`);
+        }
+        if (!response.ok) {
+            throw new Error(data.detail || `The request failed (HTTP ${response.status}).`);
+        }
+        return data;
     }
-}
+
+    const uploadForm = document.getElementById("upload-form");
+    const uploadButton = document.getElementById("upload-button");
+    const uploadStatus = document.getElementById("upload-status");
+    uploadForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const file = document.getElementById("document").files[0];
+        if (!file) return;
+
+        const formData = new FormData();
+        formData.append("file", file);
+        uploadButton.disabled = true;
+        uploadStatus.classList.remove("error");
+        uploadStatus.textContent = `Uploading and indexing ${file.name}...`;
+        try {
+            const data = await requestApi("/api/upload", {
+                method: "POST",
+                body: formData,
+            });
+            uploadStatus.textContent =
+                `${data.message}: ${data.filename} (${data.chunks} chunks).`;
+        } catch (error) {
+            uploadStatus.classList.add("error");
+            uploadStatus.textContent = error.message;
+        } finally {
+            uploadButton.disabled = false;
+        }
+    });
+
+    const questionForm = document.getElementById("question-form");
+    const askButton = document.getElementById("ask-button");
+    const questionStatus = document.getElementById("question-status");
+    const answer = document.getElementById("answer");
+    const sources = document.getElementById("sources");
+    questionForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const question = document.getElementById("question").value.trim();
+        if (!question) return;
+
+        askButton.disabled = true;
+        questionStatus.classList.remove("error");
+        questionStatus.textContent = "Searching documents and generating an answer...";
+        answer.textContent = "";
+        sources.replaceChildren();
+        try {
+            const endpoint = document.getElementById("question-mode").value;
+            const data = await requestApi(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question }),
+            });
+            answer.textContent = data.answer;
+            if (data.sources && data.sources.length) {
+                const heading = document.createElement("h3");
+                heading.textContent = "Sources used";
+                sources.append(heading);
+                for (const source of data.sources) {
+                    const item = document.createElement("article");
+                    item.className = "source";
+                    const label = document.createElement("strong");
+                    label.textContent = `${source.source_name} · chunk ${source.chunk_index}`;
+                    const excerpt = document.createElement("p");
+                    excerpt.textContent = source.text;
+                    item.append(label, excerpt);
+                    sources.append(item);
+                }
+            }
+            questionStatus.textContent = "";
+        } catch (error) {
+            questionStatus.classList.add("error");
+            questionStatus.textContent = error.message;
+        } finally {
+            askButton.disabled = false;
+        }
+    });
 </script>
 </body>
 </html>

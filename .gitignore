@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 pinecone_error.txt
 .env
+.env.*
+!.env.example

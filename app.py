@@ -126,8 +126,8 @@ else:
     )
     with st.sidebar.form("document_upload_form"):
         uploaded_files = st.file_uploader(
-            "Choose PDF, TXT, or DOCX files",
-            type=["pdf", "txt", "docx"],
+            "Choose PDF, CSV, TXT, or DOCX files",
+            type=["pdf", "csv", "txt", "docx"],
             accept_multiple_files=True,
             max_upload_size=20,
             help="Files are limited to 20 MB each.",
@@ -170,6 +170,7 @@ else:
     st.subheader("Chat with your documents")
     st.caption(
         "Answers use retrieved passages from the documents indexed in Pinecone. "
+        "CSV rows are indexed with their column names. "
         "Scanned PDFs without selectable text are not supported."
     )
     st.session_state.setdefault("messages", [])
