@@ -103,8 +103,7 @@
 </main>
 
 <script>
-    const API_BASE_URL = document.querySelector('meta[name="api-base-url"]')
-        .content.replace(/\/+$/, "");
+    const API_BASE_URL = "https://rag-and-ollama-model.onrender.com";
 
     async function requestApi(path, options) {
         let response;
