@@ -33,7 +33,7 @@ if not api_key:
 index_name = os.getenv("PINECONE_INDEX_NAME", "faq-embeddings")
 document_namespace = os.getenv("PINECONE_DOCUMENT_NAMESPACE", "documents")
 ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-ollama_model = os.getenv("OLLAMA_MODEL", "llama3.2")
+ollama_model = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
 
 @st.cache_resource
 def get_pinecone_index(key: str, name: str):
