@@ -72,7 +72,7 @@ def get_ollama_client():
 
 
 def get_ollama_model() -> str:
-    return os.getenv("OLLAMA_MODEL", "llama3.2")
+    return os.getenv("OLLAMA_MODEL", "gemma4:31b")
 
 
 class QuestionRequest(BaseModel):
